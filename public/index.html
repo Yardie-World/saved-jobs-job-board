@@ -3,97 +3,157 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light" />
-    <title>Job board — find and save roles</title>
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/styles.css" />
+    <title>Job board — save the roles you like</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #17202a;
+        --muted: #5b6472;
+        --line: #dde2e8;
+        --card: #ffffff;
+        --bg: #f5f7fa;
+        --accent: #1f5fbf;
+        --ok: #146a45;
+        --danger: #a3241b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        line-height: 1.5;
+      }
+      .wrap { max-width: 1040px; margin: 0 auto; padding: 24px 16px 56px; }
+      header { margin-bottom: 20px; }
+      h1 { font-size: clamp(1.6rem, 4vw, 2.2rem); margin: 0 0 4px; }
+      .lede { color: var(--muted); margin: 0 0 16px; }
+      .search { display: grid; gap: 6px; max-width: 420px; font-size: 0.9rem; font-weight: 600; }
+      .search input {
+        font: inherit;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--card);
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+        gap: 24px;
+        align-items: start;
+      }
+      @media (max-width: 780px) {
+        .layout { grid-template-columns: 1fr; }
+      }
+      .section-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 8px;
+      }
+      h2 { font-size: 1.15rem; margin: 0; }
+      .count { margin: 0; color: var(--muted); font-size: 0.9rem; }
+      .cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+      .job, .saved-job {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px 16px;
+      }
+      .job-text { min-width: 0; }
+      .job-title { font-size: 1rem; margin: 0 0 2px; }
+      .job-meta { margin: 0; color: var(--muted); font-size: 0.92rem; }
+      .job-stipend { margin: 2px 0 0; font-size: 0.92rem; }
+      button { font: inherit; cursor: pointer; }
+      .save-button, .remove-button {
+        flex: none;
+        border-radius: 9px;
+        padding: 8px 14px;
+        border: 1px solid var(--accent);
+        background: var(--accent);
+        color: #fff;
+        font-weight: 600;
+      }
+      .save-button.is-saved {
+        background: #eef3f8;
+        border-color: var(--line);
+        color: var(--ok);
+        cursor: default;
+      }
+      .save-button:disabled, .remove-button:disabled { opacity: 0.75; }
+      .remove-button {
+        background: var(--card);
+        color: var(--danger);
+        border-color: #e3c9c6;
+      }
+      button:focus-visible, input:focus-visible, h2:focus-visible {
+        outline: 3px solid #8fb4ef;
+        outline-offset: 2px;
+      }
+      .empty, .error {
+        margin: 0 0 10px;
+        padding: 10px 12px;
+        border-radius: 9px;
+        font-size: 0.92rem;
+      }
+      .empty { color: var(--muted); background: #eef1f5; }
+      .error { color: var(--danger); background: #fbeceb; }
+      .status { min-height: 1.5em; margin: 20px 0 0; color: var(--ok); font-size: 0.9rem; }
+      .status.is-error { color: var(--danger); }
+      [hidden] { display: none !important; }
+    </style>
   </head>
   <body>
-    <a class="skip-link" href="#main">Skip to content</a>
-
-    <header class="site-header">
-      <div class="shell header-inner">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true">J</span>
-          <div>
-            <p class="eyebrow eyebrow-light">Work sample</p>
-            <h1>Job board</h1>
-          </div>
-        </div>
-        <p class="header-note">Save a role to keep it here.</p>
-      </div>
-    </header>
-
-    <main id="main" class="shell layout">
-      <section class="jobs-panel" aria-labelledby="jobs-heading">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">Open roles</p>
-            <h2 id="jobs-heading">Find your next role</h2>
-          </div>
-          <p id="jobs-count" class="count" aria-live="polite">Loading…</p>
-        </div>
-
-        <div id="jobs-list" class="job-grid" aria-busy="true"></div>
-        <p id="jobs-empty" class="empty" hidden>No roles are listed right now.</p>
-        <p id="jobs-error" class="notice" role="alert" hidden></p>
-      </section>
-
-      <aside class="saved-panel" aria-labelledby="saved-heading">
-        <div class="saved-heading-row">
-          <div>
-            <p class="eyebrow">Shortlist</p>
-            <h2 id="saved-heading">Saved jobs</h2>
-          </div>
-          <span id="saved-count" class="pill" aria-label="0 saved jobs">0</span>
-        </div>
-
-        <p id="saved-empty" class="empty">
-          No saved jobs yet. Save a role and it will appear here.
+    <div class="wrap">
+      <header>
+        <h1>Jobs</h1>
+        <p class="lede">
+          Eight made-up internships. Save the ones you like — your list survives a
+          reload and a server restart.
         </p>
-        <ul id="saved-list" class="saved-list"></ul>
-        <p id="saved-error" class="notice" role="alert" hidden></p>
-      </aside>
-    </main>
+        <label class="search">
+          Search jobs
+          <input
+            id="search"
+            type="search"
+            placeholder="Search by title, company or place"
+            autocomplete="off"
+          />
+        </label>
+      </header>
 
-    <footer class="site-footer shell">
-      <p>All roles and companies on this page are fictional.</p>
-    </footer>
-
-    <div id="status" class="toast" role="status" aria-live="polite"></div>
-
-    <template id="job-card-template">
-      <article class="job-card">
-        <div class="job-card-top">
-          <span class="monogram" aria-hidden="true"></span>
-          <div class="job-title-block">
-            <h3 class="job-title"></h3>
-            <p class="job-company"></p>
+      <main class="layout">
+        <section aria-labelledby="jobs-heading">
+          <div class="section-head">
+            <h2 id="jobs-heading">All jobs</h2>
+            <p id="jobs-count" class="count" aria-live="polite"></p>
           </div>
-        </div>
+          <p id="jobs-error" class="error" role="alert" hidden></p>
+          <p id="jobs-empty" class="empty" hidden>No jobs match that search.</p>
+          <ul id="jobs" class="cards" aria-busy="true"></ul>
+        </section>
 
-        <p class="job-meta"></p>
-        <p class="job-description"></p>
+        <aside aria-labelledby="saved-heading">
+          <div class="section-head">
+            <h2 id="saved-heading" tabindex="-1">Saved jobs</h2>
+            <p id="saved-count" class="count" aria-live="polite"></p>
+          </div>
+          <p id="saved-error" class="error" role="alert" hidden></p>
+          <p id="saved-empty" class="empty">
+            No saved jobs yet. Save a role and it will appear here.
+          </p>
+          <ul id="saved" class="cards" hidden></ul>
+        </aside>
+      </main>
 
-        <ul class="tag-list" aria-label="Skills"></ul>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </div>
 
-        <div class="job-card-footer">
-          <span class="job-posted"></span>
-          <button class="save-button" type="button"></button>
-        </div>
-      </article>
-    </template>
-
-    <template id="saved-item-template">
-      <li class="saved-item">
-        <div class="saved-item-text">
-          <p class="saved-title"></p>
-          <p class="saved-meta"></p>
-        </div>
-        <button class="remove-button" type="button">Remove</button>
-      </li>
-    </template>
-
-    <script src="/app.js" type="module"></script>
+    <script type="module" src="/app.js"></script>
   </body>
 </html>

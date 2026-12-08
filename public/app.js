@@ -1,255 +1,287 @@
+// Page script: loads jobs, saves and removes them, and keeps both lists in sync.
+
 const state = {
   jobs: [],
-  savedIds: [],
+  saved: [],
+  savedIds: new Set(),
   pending: new Set(),
+  query: "",
 };
 
 const elements = {
-  jobsList: document.querySelector("#jobs-list"),
+  jobs: document.querySelector("#jobs"),
   jobsCount: document.querySelector("#jobs-count"),
   jobsEmpty: document.querySelector("#jobs-empty"),
   jobsError: document.querySelector("#jobs-error"),
-  savedList: document.querySelector("#saved-list"),
+  saved: document.querySelector("#saved"),
   savedCount: document.querySelector("#saved-count"),
   savedEmpty: document.querySelector("#saved-empty"),
   savedError: document.querySelector("#saved-error"),
   savedHeading: document.querySelector("#saved-heading"),
   status: document.querySelector("#status"),
-  jobTemplate: document.querySelector("#job-card-template"),
-  savedTemplate: document.querySelector("#saved-item-template"),
+  search: document.querySelector("#search"),
 };
 
-const jobsById = new Map();
-const saveButtons = new Map();
+let jobsRequest = 0;
 let statusTimer;
 
-init();
+start();
 
-async function init() {
+function start() {
+  elements.search.addEventListener("input", () => {
+    state.query = elements.search.value;
+    loadJobs();
+  });
+
+  elements.jobs.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-action='save']");
+    if (!button) return;
+    const job = state.jobs.find((item) => item.id === button.dataset.jobId);
+    if (job) saveJob(job, button);
+  });
+
+  elements.saved.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-action='remove']");
+    if (!button) return;
+    const buttons = [...elements.saved.querySelectorAll("button[data-action='remove']")];
+    const job = state.saved.find((item) => item.id === button.dataset.jobId);
+    if (job) removeJob(job, button, buttons.indexOf(button));
+  });
+
+  loadJobs();
+  loadSaved();
+}
+
+async function loadJobs() {
+  const sequence = ++jobsRequest;
+  elements.jobs.setAttribute("aria-busy", "true");
+  elements.jobsError.hidden = true;
+
   try {
-    const [jobs, saved] = await Promise.all([
-      request("/api/jobs"),
-      request("/api/saved"),
-    ]);
-
+    const jobs = await request(`/api/jobs?q=${encodeURIComponent(state.query)}`);
+    if (sequence !== jobsRequest) return;
     state.jobs = jobs;
-    state.savedIds = saved.map((job) => job.id);
-    for (const job of jobs) jobsById.set(job.id, job);
+    renderJobs();
   } catch (error) {
-    const message = `Could not load the job board. ${error.message}`;
-    showError(elements.jobsError, message);
-    showError(elements.savedError, message);
+    if (sequence !== jobsRequest) return;
     elements.jobsCount.textContent = "Unavailable";
-    elements.savedCount.textContent = "—";
     elements.jobsEmpty.hidden = true;
-    elements.savedEmpty.hidden = true;
-    elements.savedList.hidden = true;
-    elements.jobsList.setAttribute("aria-busy", "false");
-    return;
+    showError(elements.jobsError, `Could not load jobs. ${error.message}`);
+  } finally {
+    if (sequence === jobsRequest) {
+      elements.jobs.setAttribute("aria-busy", "false");
+    }
   }
+}
 
-  renderJobs();
-  renderSaved();
+async function loadSaved() {
+  try {
+    const saved = await request("/api/saved");
+    state.saved = saved;
+    state.savedIds = new Set(saved.map((job) => job.id));
+    renderSaved();
+    renderJobs();
+  } catch (error) {
+    elements.savedCount.textContent = "Unavailable";
+    elements.savedEmpty.hidden = true;
+    elements.saved.hidden = true;
+    showError(elements.savedError, `Could not load saved jobs. ${error.message}`);
+  }
 }
 
 function renderJobs() {
-  elements.jobsList.replaceChildren();
-  saveButtons.clear();
-
-  if (state.jobs.length === 0) {
-    elements.jobsEmpty.hidden = false;
-  } else {
-    elements.jobsEmpty.hidden = true;
-  }
+  elements.jobs.replaceChildren();
+  elements.jobsCount.textContent = countLabel(state.jobs.length, "job");
+  elements.jobsEmpty.hidden = state.jobs.length > 0;
+  elements.jobsEmpty.textContent = state.query
+    ? `No jobs match “${state.query}”.`
+    : "There are no jobs to show.";
 
   for (const job of state.jobs) {
-    const card = elements.jobTemplate.content.firstElementChild.cloneNode(true);
+    const item = document.createElement("li");
+    item.className = "job";
 
-    card.querySelector(".monogram").textContent = monogram(job.company);
-    card.querySelector(".job-title").textContent = job.title;
-    card.querySelector(".job-company").textContent = job.company;
-    card.querySelector(".job-description").textContent = job.description;
-    card.querySelector(".job-posted").textContent = job.posted ?? "";
+    const text = document.createElement("div");
+    text.className = "job-text";
 
-    const meta = card.querySelector(".job-meta");
-    for (const part of [job.location, job.type, job.salary]) {
-      if (!part) continue;
-      const span = document.createElement("span");
-      span.textContent = part;
-      meta.append(span);
-    }
+    const title = document.createElement("h3");
+    title.className = "job-title";
+    title.textContent = job.title;
 
-    const tags = card.querySelector(".tag-list");
-    for (const tag of job.tags ?? []) {
-      const item = document.createElement("li");
-      item.textContent = tag;
-      tags.append(item);
-    }
+    const meta = document.createElement("p");
+    meta.className = "job-meta";
+    meta.textContent = `${job.company} · ${job.location}`;
 
-    const button = card.querySelector(".save-button");
-    button.addEventListener("click", () => handleSave(job));
-    saveButtons.set(job.id, button);
+    const stipend = document.createElement("p");
+    stipend.className = "job-stipend";
+    stipend.textContent = `Rs ${job.stipend.toLocaleString("en-IN")} a month`;
 
-    elements.jobsList.append(card);
-    syncSaveButton(job.id);
+    text.append(title, meta, stipend);
+    item.append(text, buildSaveButton(job));
+    elements.jobs.append(item);
+  }
+}
+
+function buildSaveButton(job) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.action = "save";
+  button.dataset.jobId = job.id;
+  button.className = "save-button";
+
+  if (state.savedIds.has(job.id)) {
+    button.disabled = true;
+    button.textContent = "Saved";
+    button.classList.add("is-saved");
+    button.setAttribute("aria-label", `${job.title} is saved`);
+  } else {
+    button.textContent = "Save";
+    button.setAttribute("aria-label", `Save ${job.title} at ${job.company}`);
   }
 
-  elements.jobsCount.textContent = `${state.jobs.length} ${plural(state.jobs.length, "role")}`;
-  elements.jobsList.setAttribute("aria-busy", "false");
+  return button;
 }
 
 function renderSaved({ focusIndex = null } = {}) {
-  elements.savedError.hidden = true;
+  elements.saved.replaceChildren();
+  elements.savedCount.textContent = countLabel(state.saved.length, "saved job");
+  elements.savedEmpty.hidden = state.saved.length > 0;
+  elements.saved.hidden = state.saved.length === 0;
 
-  const savedJobs = state.savedIds
-    .map((jobId) => jobsById.get(jobId))
-    .filter(Boolean);
+  state.saved.forEach((job) => {
+    const item = document.createElement("li");
+    item.className = "saved-job";
 
-  elements.savedCount.textContent = String(savedJobs.length);
-  elements.savedCount.setAttribute(
-    "aria-label",
-    `${savedJobs.length} saved ${plural(savedJobs.length, "job")}`,
-  );
+    const text = document.createElement("div");
+    text.className = "job-text";
 
-  elements.savedEmpty.hidden = savedJobs.length > 0;
-  elements.savedList.hidden = savedJobs.length === 0;
-  elements.savedList.replaceChildren();
+    const title = document.createElement("h3");
+    title.className = "job-title";
+    title.textContent = job.title;
 
-  savedJobs.forEach((job, index) => {
-    const item = elements.savedTemplate.content.firstElementChild.cloneNode(true);
-    item.querySelector(".saved-title").textContent = job.title;
-    item.querySelector(".saved-meta").textContent = `${job.company} · ${job.location}`;
+    const meta = document.createElement("p");
+    meta.className = "job-meta";
+    meta.textContent = `${job.company} · ${job.location}`;
 
-    const button = item.querySelector(".remove-button");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.action = "remove";
+    button.dataset.jobId = job.id;
+    button.className = "remove-button";
+    button.textContent = "Remove";
     button.setAttribute("aria-label", `Remove ${job.title} from saved jobs`);
-    button.disabled = state.pending.has(job.id);
-    button.addEventListener("click", () => handleRemove(job, index));
 
-    elements.savedList.append(item);
+    text.append(title, meta);
+    item.append(text, button);
+    elements.saved.append(item);
   });
 
   if (focusIndex !== null) {
-    const buttons = elements.savedList.querySelectorAll(".remove-button");
-    const next = buttons[focusIndex] ?? elements.savedHeading;
-    if (next === elements.savedHeading) {
-      elements.savedHeading.setAttribute("tabindex", "-1");
+    const buttons = [...elements.saved.querySelectorAll("button[data-action='remove']")];
+    const target = buttons[Math.min(focusIndex, buttons.length - 1)];
+    if (target) {
+      target.focus();
+    } else {
+      elements.savedHeading.focus();
     }
-    next.focus();
   }
 }
 
-async function handleSave(job) {
-  if (state.pending.has(job.id) || isSaved(job.id)) return;
-
+async function saveJob(job, button) {
+  if (state.pending.has(job.id)) return;
   state.pending.add(job.id);
-  syncSaveButton(job.id);
+  button.disabled = true;
+  button.textContent = "Saving…";
 
   try {
     const result = await request("/api/saved", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({ jobId: job.id }),
     });
 
-    if (!isSaved(job.id)) state.savedIds.push(job.id);
+    if (!state.savedIds.has(job.id)) {
+      state.savedIds.add(job.id);
+      state.saved.push(job);
+    }
     renderSaved();
-    showStatus(
+    renderJobs();
+    setStatus(
       result.alreadySaved
-        ? `Already saved: ${job.title}.`
-        : `Saved ${job.title} at ${job.company}.`,
+        ? `${job.title} was already saved.`
+        : `Saved ${job.title}.`,
     );
   } catch (error) {
-    showStatus(`Could not save ${job.title}. ${error.message}`, "error");
+    setStatus(`Could not save ${job.title}. ${error.message}`, true);
+    button.disabled = false;
+    button.textContent = "Save";
   } finally {
     state.pending.delete(job.id);
-    syncSaveButton(job.id);
   }
 }
 
-async function handleRemove(job, index) {
+async function removeJob(job, button, index) {
   if (state.pending.has(job.id)) return;
-
   state.pending.add(job.id);
-  renderSaved();
+  button.disabled = true;
+  button.textContent = "Removing…";
 
   try {
     await request(`/api/saved/${encodeURIComponent(job.id)}`, { method: "DELETE" });
-    state.savedIds = state.savedIds.filter((jobId) => jobId !== job.id);
-    showStatus(`Removed ${job.title} from saved jobs.`);
+    state.savedIds.delete(job.id);
+    state.saved = state.saved.filter((item) => item.id !== job.id);
     renderSaved({ focusIndex: index });
+    renderJobs();
+    setStatus(`Removed ${job.title} from saved jobs.`);
   } catch (error) {
-    showStatus(`Could not remove ${job.title}. ${error.message}`, "error");
-    renderSaved();
+    setStatus(`Could not remove ${job.title}. ${error.message}`, true);
+    button.disabled = false;
+    button.textContent = "Remove";
   } finally {
     state.pending.delete(job.id);
-    syncSaveButton(job.id);
   }
 }
 
-function syncSaveButton(jobId) {
-  const button = saveButtons.get(jobId);
-  const job = jobsById.get(jobId);
-  if (!button || !job) return;
-
-  const saved = isSaved(jobId);
-  const saving = state.pending.has(jobId);
-
-  button.disabled = saved || saving;
-  button.classList.toggle("is-saved", saved);
-  button.classList.toggle("is-saving", saving && !saved);
-  button.setAttribute("aria-pressed", String(saved));
-  button.setAttribute(
-    "aria-label",
-    saved ? `${job.title} is saved` : `Save ${job.title} at ${job.company}`,
-  );
-  button.textContent = saved ? "Saved ✓" : saving ? "Saving…" : "Save job";
-}
-
-async function request(url, options) {
-  const response = await fetch(url, options);
+async function request(path, options) {
+  const response = await fetch(path, options);
   const text = await response.text();
-  let data = null;
 
+  let body = null;
   if (text) {
     try {
-      data = JSON.parse(text);
+      body = JSON.parse(text);
     } catch {
-      // The status code still carries the useful information.
+      body = text;
     }
   }
 
   if (!response.ok) {
-    throw new Error(data?.error ?? `Request failed with status ${response.status}.`);
+    const message =
+      body && typeof body === "object" && typeof body.error === "string"
+        ? body.error
+        : `Request failed (${response.status}).`;
+    throw new Error(message);
   }
 
-  return data;
+  return body;
 }
 
-function isSaved(jobId) {
-  return state.savedIds.includes(jobId);
-}
-
-function monogram(company) {
-  const first = String(company ?? "").trim().charAt(0);
-  return first ? first.toUpperCase() : "?";
-}
-
-function plural(count, word) {
-  return count === 1 ? word : `${word}s`;
-}
-
-function showStatus(message, kind = "success") {
-  window.clearTimeout(statusTimer);
-  elements.status.textContent = message;
-  elements.status.classList.toggle("is-error", kind === "error");
-  elements.status.classList.add("is-visible");
-
-  statusTimer = window.setTimeout(() => {
-    elements.status.classList.remove("is-visible");
-  }, 4000);
+function countLabel(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 function showError(element, message) {
   element.textContent = message;
   element.hidden = false;
+}
+
+function setStatus(message, isError = false) {
+  elements.status.textContent = message;
+  elements.status.classList.toggle("is-error", isError);
+
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => {
+    elements.status.textContent = "";
+    elements.status.classList.remove("is-error");
+  }, 5000);
 }

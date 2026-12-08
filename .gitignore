@@ -1,5 +1,2 @@
 node_modules/
-npm-debug.log*
-.DS_Store
-data/saved.json.tmp
-data/*.tmp
+*.log

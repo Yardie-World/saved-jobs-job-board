@@ -1,31 +1,80 @@
-import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createApp } from "../server.js";
 
-import {
-  call,
-  jobs,
-  postJson,
-  withApi,
-  withReloadedApi,
-} from "../test-support/harness.js";
+/** Start the app on an ephemeral port over a given saved-jobs file. */
+async function listen(savedPath) {
+  const server = createApp({ savedPath });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${server.address().port}`,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
 
-test("GET /api/jobs returns the catalog", async () => {
+/** Start the app with a throwaway saved-jobs file, then clean up. */
+async function withApi(run, { initialSaved = [] } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), "job-board-test-"));
+  const savedPath = join(directory, "saved.json");
+  await writeFile(savedPath, JSON.stringify(initialSaved), "utf8");
+
+  const server = await listen(savedPath);
+  try {
+    return await run({ ...server, savedPath, directory });
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function call(baseUrl, path, options) {
+  const response = await fetch(baseUrl + path, options);
+  const text = await response.text();
+
+  let body = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = text;
+    }
+  }
+
+  return { status: response.status, body, headers: response.headers };
+}
+
+function saveJob(baseUrl, jobId) {
+  return call(baseUrl, "/api/saved", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jobId }),
+  });
+}
+
+test("GET /api/jobs lists every job", async () => {
   await withApi(async ({ baseUrl }) => {
     const response = await call(baseUrl, "/api/jobs");
 
     assert.equal(response.status, 200);
-    assert.ok(Array.isArray(response.body));
-    assert.equal(response.body.length, jobs.length);
-
-    const first = response.body[0];
-    assert.equal(typeof first.id, "string");
-    assert.equal(typeof first.title, "string");
-    assert.equal(typeof first.company, "string");
+    assert.equal(response.body.length, 8);
+    assert.equal(response.body[0].id, "j1");
+    assert.equal(response.body[0].title, "Data Analyst Intern");
   });
 });
 
-test("GET /api/saved starts with an empty list", async () => {
+test("GET /api/jobs?q= searches the catalog", async () => {
+  await withApi(async ({ baseUrl }) => {
+    const response = await call(baseUrl, "/api/jobs?q=kosha");
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.map((job) => job.id), ["j4"]);
+  });
+});
+
+test("GET /api/saved starts empty", async () => {
   await withApi(async ({ baseUrl }) => {
     const response = await call(baseUrl, "/api/saved");
 
@@ -34,107 +83,96 @@ test("GET /api/saved starts with an empty list", async () => {
   });
 });
 
-test("POST /api/saved saves a job and GET /api/saved returns it", async () => {
+test("POST /api/saved saves a job and returns 201", async () => {
   await withApi(async ({ baseUrl }) => {
-    const saved = await postJson(baseUrl, "/api/saved", { jobId: "job-3" });
+    const response = await saveJob(baseUrl, "j2");
 
-    assert.equal(saved.status, 201);
-    assert.deepEqual(saved.body, {
+    assert.equal(response.status, 201);
+    assert.deepEqual(response.body, {
       saved: true,
-      jobId: "job-3",
+      jobId: "j2",
       alreadySaved: false,
     });
 
     const list = await call(baseUrl, "/api/saved");
-    assert.equal(list.status, 200);
-    assert.deepEqual(
-      list.body.map((job) => job.id),
-      ["job-3"],
-    );
-    assert.equal(list.body[0].title, jobs.find((job) => job.id === "job-3").title);
+    assert.deepEqual(list.body.map((job) => job.id), ["j2"]);
+    assert.equal(list.body[0].company, "Kite Learning");
   });
 });
 
-test("saving the same job twice keeps one copy", async () => {
+test("saving the same job twice returns 200 and keeps one copy", async () => {
   await withApi(async ({ baseUrl }) => {
-    const first = await postJson(baseUrl, "/api/saved", { jobId: "job-2" });
-    const second = await postJson(baseUrl, "/api/saved", { jobId: "job-2" });
+    const first = await saveJob(baseUrl, "j5");
+    const second = await saveJob(baseUrl, "j5");
 
     assert.equal(first.status, 201);
-    assert.equal(first.body.alreadySaved, false);
     assert.equal(second.status, 200);
     assert.equal(second.body.alreadySaved, true);
 
     const list = await call(baseUrl, "/api/saved");
-    assert.equal(list.body.length, 1);
-    assert.equal(list.body[0].id, "job-2");
+    assert.deepEqual(list.body.map((job) => job.id), ["j5"]);
   });
 });
 
-test("concurrent saves of the same job keep one copy", async () => {
+test("concurrent saves of one job keep one copy", async () => {
   await withApi(async ({ baseUrl }) => {
     const responses = await Promise.all(
-      Array.from({ length: 5 }, () =>
-        postJson(baseUrl, "/api/saved", { jobId: "job-1" }),
-      ),
+      Array.from({ length: 5 }, () => saveJob(baseUrl, "j3")),
     );
 
-    const statuses = responses.map((response) => response.status).sort();
-    assert.deepEqual(statuses, [200, 200, 200, 200, 201]);
+    assert.equal(responses.filter((r) => r.status === 201).length, 1);
+    assert.equal(responses.filter((r) => r.status === 200).length, 4);
 
     const list = await call(baseUrl, "/api/saved");
-    assert.deepEqual(
-      list.body.map((job) => job.id),
-      ["job-1"],
-    );
+    assert.deepEqual(list.body.map((job) => job.id), ["j3"]);
   });
 });
 
-test("saved jobs keep the order they were saved in", async () => {
+test("saved jobs are listed in the order they were saved", async () => {
   await withApi(async ({ baseUrl }) => {
-    await postJson(baseUrl, "/api/saved", { jobId: "job-5" });
-    await postJson(baseUrl, "/api/saved", { jobId: "job-2" });
-    await postJson(baseUrl, "/api/saved", { jobId: "job-7" });
+    await saveJob(baseUrl, "j6");
+    await saveJob(baseUrl, "j2");
+    await saveJob(baseUrl, "j8");
 
     const list = await call(baseUrl, "/api/saved");
-    assert.deepEqual(
-      list.body.map((job) => job.id),
-      ["job-5", "job-2", "job-7"],
-    );
+    assert.deepEqual(list.body.map((job) => job.id), ["j6", "j2", "j8"]);
   });
 });
 
-test("an unknown job id gives a clear 404 and does not crash the server", async () => {
+test("an unknown job id is rejected with 404 and a clear message", async () => {
   await withApi(async ({ baseUrl }) => {
-    const response = await postJson(baseUrl, "/api/saved", { jobId: "job-999" });
+    const response = await saveJob(baseUrl, "j999");
 
     assert.equal(response.status, 404);
-    assert.match(response.body.error, /Unknown job id: job-999/);
+    assert.match(response.body.error, /Unknown job id: j999/);
 
-    const health = await call(baseUrl, "/api/jobs");
-    assert.equal(health.status, 200);
+    const list = await call(baseUrl, "/api/saved");
+    assert.deepEqual(list.body, []);
   });
 });
 
-test("invalid request bodies are rejected with 400", async () => {
+test("a missing jobId is rejected with 400", async () => {
   await withApi(async ({ baseUrl }) => {
-    const missing = await postJson(baseUrl, "/api/saved", {});
-    assert.equal(missing.status, 400);
-    assert.match(missing.body.error, /jobId/);
-
-    const wrongType = await postJson(baseUrl, "/api/saved", { jobId: 42 });
-    assert.equal(wrongType.status, 400);
-
-    const blank = await postJson(baseUrl, "/api/saved", { jobId: "   " });
-    assert.equal(blank.status, 400);
-
-    const malformed = await call(baseUrl, "/api/saved", {
+    const response = await call(baseUrl, "/api/saved", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{oops",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
     });
-    assert.equal(malformed.status, 400);
-    assert.match(malformed.body.error, /valid JSON/);
+
+    assert.equal(response.status, 400);
+    assert.match(response.body.error, /jobId/);
+  });
+});
+
+test("a non-string jobId is rejected with 400", async () => {
+  await withApi(async ({ baseUrl }) => {
+    const response = await call(baseUrl, "/api/saved", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId: 42 }),
+    });
+
+    assert.equal(response.status, 400);
   });
 });
 
@@ -142,7 +180,7 @@ test("an empty request body is rejected with 400", async () => {
   await withApi(async ({ baseUrl }) => {
     const response = await call(baseUrl, "/api/saved", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "content-type": "application/json" },
     });
 
     assert.equal(response.status, 400);
@@ -150,19 +188,16 @@ test("an empty request body is rejected with 400", async () => {
   });
 });
 
-test("an oversized request body is rejected with 413", async () => {
+test("malformed JSON is rejected with 400", async () => {
   await withApi(async ({ baseUrl }) => {
     const response = await call(baseUrl, "/api/saved", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jobId: "job-1",
-        padding: "x".repeat(70 * 1024),
-      }),
+      headers: { "content-type": "application/json" },
+      body: "{not json",
     });
 
-    assert.equal(response.status, 413);
-    assert.match(response.body.error, /too large/);
+    assert.equal(response.status, 400);
+    assert.match(response.body.error, /valid JSON/);
   });
 });
 
@@ -170,83 +205,149 @@ test("a non-JSON content type is rejected with 415", async () => {
   await withApi(async ({ baseUrl }) => {
     const response = await call(baseUrl, "/api/saved", {
       method: "POST",
-      headers: { "Content-Type": "text/plain" },
-      body: '{"jobId":"job-1"}',
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify({ jobId: "j2" }),
     });
 
     assert.equal(response.status, 415);
+    assert.match(response.body.error, /application\/json/);
+  });
+});
+
+test("an oversized request body is rejected with 413", async () => {
+  await withApi(async ({ baseUrl }) => {
+    const response = await call(baseUrl, "/api/saved", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jobId: "j2", padding: "x".repeat(70 * 1024) }),
+    });
+
+    assert.equal(response.status, 413);
+    assert.match(response.body.error, /too large/);
   });
 });
 
 test("DELETE /api/saved/:jobId removes a saved job", async () => {
   await withApi(async ({ baseUrl }) => {
-    await postJson(baseUrl, "/api/saved", { jobId: "job-4" });
+    await saveJob(baseUrl, "j4");
 
-    const removed = await call(baseUrl, "/api/saved/job-4", { method: "DELETE" });
-    assert.equal(removed.status, 200);
-    assert.deepEqual(removed.body, { removed: true, jobId: "job-4" });
+    const response = await call(baseUrl, "/api/saved/j4", { method: "DELETE" });
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { removed: true, jobId: "j4" });
 
     const list = await call(baseUrl, "/api/saved");
     assert.deepEqual(list.body, []);
   });
 });
 
-test("removing a job that is not saved is harmless", async () => {
+test("deleting a job that was not saved reports removed: false", async () => {
   await withApi(async ({ baseUrl }) => {
-    const response = await call(baseUrl, "/api/saved/job-6", { method: "DELETE" });
+    const response = await call(baseUrl, "/api/saved/j7", { method: "DELETE" });
 
     assert.equal(response.status, 200);
-    assert.deepEqual(response.body, { removed: false, jobId: "job-6" });
+    assert.deepEqual(response.body, { removed: false, jobId: "j7" });
   });
 });
 
-test("deleting an unknown job id gives a clear 404", async () => {
+test("deleting an unknown job id is rejected with 404", async () => {
   await withApi(async ({ baseUrl }) => {
-    const response = await call(baseUrl, "/api/saved/not-a-job", {
-      method: "DELETE",
-    });
+    const response = await call(baseUrl, "/api/saved/nope", { method: "DELETE" });
 
     assert.equal(response.status, 404);
-    assert.match(response.body.error, /Unknown job id: not-a-job/);
+    assert.match(response.body.error, /Unknown job id: nope/);
   });
 });
 
-test("saved jobs survive a server reload", async () => {
-  await withApi(async ({ baseUrl, dataFile }) => {
-    await postJson(baseUrl, "/api/saved", { jobId: "job-8" });
+test("saved jobs survive a server restart", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "job-board-restart-"));
+  const savedPath = join(directory, "saved.json");
+  await writeFile(savedPath, "[]", "utf8");
 
-    assert.deepEqual(JSON.parse(await readFile(dataFile, "utf8")), ["job-8"]);
+  try {
+    const first = await listen(savedPath);
+    try {
+      const saved = await saveJob(first.baseUrl, "j6");
+      assert.equal(saved.status, 201);
+    } finally {
+      await first.close();
+    }
 
-    await withReloadedApi(dataFile, async ({ baseUrl: reloadedUrl }) => {
-      const list = await call(reloadedUrl, "/api/saved");
-      assert.deepEqual(
-        list.body.map((job) => job.id),
-        ["job-8"],
-      );
-    });
-  });
+    const second = await listen(savedPath);
+    try {
+      const list = await call(second.baseUrl, "/api/saved");
+      assert.equal(list.status, 200);
+      assert.deepEqual(list.body.map((job) => job.id), ["j6"]);
+    } finally {
+      await second.close();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
-test("unknown API routes and wrong methods return JSON errors", async () => {
+test("an unknown API route returns 404", async () => {
   await withApi(async ({ baseUrl }) => {
-    const missing = await call(baseUrl, "/api/nope");
-    assert.equal(missing.status, 404);
-    assert.match(missing.body.error, /Unknown API endpoint/);
+    const response = await call(baseUrl, "/api/nope");
 
-    const wrongMethod = await call(baseUrl, "/api/jobs", { method: "DELETE" });
-    assert.equal(wrongMethod.status, 405);
-    assert.equal(wrongMethod.headers.get("allow"), "GET");
+    assert.equal(response.status, 404);
+    assert.match(response.body.error, /Not found/);
   });
 });
 
-test("serves the page and blocks path traversal", async () => {
+test("a wrong method returns 405 with an Allow header", async () => {
   await withApi(async ({ baseUrl }) => {
-    const page = await call(baseUrl, "/");
-    assert.equal(page.status, 200);
-    assert.match(page.headers.get("content-type"), /text\/html/);
-    assert.match(page.body, /Saved jobs/);
+    const response = await call(baseUrl, "/api/saved", { method: "PUT" });
 
-    const traversal = await call(baseUrl, "/..%2Fpackage.json");
-    assert.equal(traversal.status, 404);
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get("allow"), "GET, POST");
   });
+});
+
+test("GET / serves the page", async () => {
+  await withApi(async ({ baseUrl }) => {
+    const response = await fetch(`${baseUrl}/`);
+
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type"), /text\/html/);
+    assert.match(await response.text(), /id="saved"/);
+  });
+});
+
+test("GET /app.js serves the page script", async () => {
+  await withApi(async ({ baseUrl }) => {
+    const response = await fetch(`${baseUrl}/app.js`);
+
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type"), /text\/javascript/);
+  });
+});
+
+test("other files are not served", async () => {
+  await withApi(async ({ baseUrl }) => {
+    const response = await call(baseUrl, "/server.js");
+
+    assert.equal(response.status, 404);
+  });
+});
+
+test("a corrupt saved-jobs file returns 500 without crashing", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "job-board-corrupt-"));
+  const savedPath = join(directory, "saved.json");
+  await writeFile(savedPath, "{oops", "utf8");
+
+  try {
+    const server = await listen(savedPath);
+    try {
+      const saved = await call(server.baseUrl, "/api/saved");
+      assert.equal(saved.status, 500);
+      assert.match(saved.body.error, /Could not read saved jobs/);
+
+      const jobs = await call(server.baseUrl, "/api/jobs");
+      assert.equal(jobs.status, 200);
+    } finally {
+      await server.close();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
