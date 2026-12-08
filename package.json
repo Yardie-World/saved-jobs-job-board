@@ -1,0 +1,14 @@
+{
+  "name": "job-board-saved-jobs",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A small job board with saved jobs, built on Node's built-in HTTP server.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}

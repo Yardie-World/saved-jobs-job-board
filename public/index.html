@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Job board — find and save roles</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="shell header-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">J</span>
+          <div>
+            <p class="eyebrow eyebrow-light">Work sample</p>
+            <h1>Job board</h1>
+          </div>
+        </div>
+        <p class="header-note">Save a role to keep it here.</p>
+      </div>
+    </header>
+
+    <main id="main" class="shell layout">
+      <section class="jobs-panel" aria-labelledby="jobs-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Open roles</p>
+            <h2 id="jobs-heading">Find your next role</h2>
+          </div>
+          <p id="jobs-count" class="count" aria-live="polite">Loading…</p>
+        </div>
+
+        <div id="jobs-list" class="job-grid" aria-busy="true"></div>
+        <p id="jobs-empty" class="empty" hidden>No roles are listed right now.</p>
+        <p id="jobs-error" class="notice" role="alert" hidden></p>
+      </section>
+
+      <aside class="saved-panel" aria-labelledby="saved-heading">
+        <div class="saved-heading-row">
+          <div>
+            <p class="eyebrow">Shortlist</p>
+            <h2 id="saved-heading">Saved jobs</h2>
+          </div>
+          <span id="saved-count" class="pill" aria-label="0 saved jobs">0</span>
+        </div>
+
+        <p id="saved-empty" class="empty">
+          No saved jobs yet. Save a role and it will appear here.
+        </p>
+        <ul id="saved-list" class="saved-list"></ul>
+        <p id="saved-error" class="notice" role="alert" hidden></p>
+      </aside>
+    </main>
+
+    <footer class="site-footer shell">
+      <p>All roles and companies on this page are fictional.</p>
+    </footer>
+
+    <div id="status" class="toast" role="status" aria-live="polite"></div>
+
+    <template id="job-card-template">
+      <article class="job-card">
+        <div class="job-card-top">
+          <span class="monogram" aria-hidden="true"></span>
+          <div class="job-title-block">
+            <h3 class="job-title"></h3>
+            <p class="job-company"></p>
+          </div>
+        </div>
+
+        <p class="job-meta"></p>
+        <p class="job-description"></p>
+
+        <ul class="tag-list" aria-label="Skills"></ul>
+
+        <div class="job-card-footer">
+          <span class="job-posted"></span>
+          <button class="save-button" type="button"></button>
+        </div>
+      </article>
+    </template>
+
+    <template id="saved-item-template">
+      <li class="saved-item">
+        <div class="saved-item-text">
+          <p class="saved-title"></p>
+          <p class="saved-meta"></p>
+        </div>
+        <button class="remove-button" type="button">Remove</button>
+      </li>
+    </template>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
