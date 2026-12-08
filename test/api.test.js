@@ -138,6 +138,34 @@ test("invalid request bodies are rejected with 400", async () => {
   });
 });
 
+test("an empty request body is rejected with 400", async () => {
+  await withApi(async ({ baseUrl }) => {
+    const response = await call(baseUrl, "/api/saved", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    });
+
+    assert.equal(response.status, 400);
+    assert.match(response.body.error, /empty/);
+  });
+});
+
+test("an oversized request body is rejected with 413", async () => {
+  await withApi(async ({ baseUrl }) => {
+    const response = await call(baseUrl, "/api/saved", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jobId: "job-1",
+        padding: "x".repeat(70 * 1024),
+      }),
+    });
+
+    assert.equal(response.status, 413);
+    assert.match(response.body.error, /too large/);
+  });
+});
+
 test("a non-JSON content type is rejected with 415", async () => {
   await withApi(async ({ baseUrl }) => {
     const response = await call(baseUrl, "/api/saved", {

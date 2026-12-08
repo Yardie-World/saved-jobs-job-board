@@ -37,7 +37,8 @@ npm start
 Open <http://localhost:3000>. To use another port:
 
 ```bash
-PORT=4000 npm start
+PORT=4000 npm start          # macOS / Linux
+$env:PORT=4000; npm start    # PowerShell
 ```
 
 There are no packages to install, but `npm install` is harmless if you run it out
@@ -51,17 +52,17 @@ npm test
 
 The suite uses `node:test` and `node:assert/strict`. It starts a real HTTP server
 on an ephemeral port with a temporary data file, so tests do not touch
-`data/saved.json`. The current run is **24 tests, all passing**.
+`data/saved.json`. The current run is **26 tests, all passing**.
 
 | Area | What is covered |
 | --- | --- |
 | Store (9 tests) | Empty start, duplicate saves, reload persistence, removal, concurrent saves, atomic writes, corrupt file handling, invalid file shape, bad entries |
-| API (15 tests) | Catalog, empty saved list, save, duplicate save, concurrent save, save order, unknown ids, invalid bodies, wrong content type, delete, delete-unsaved, delete-unknown, restart persistence, unknown routes, wrong methods, path traversal |
+| API (17 tests) | Catalog, empty saved list, save, duplicate save, concurrent save, save order, unknown ids, invalid bodies, empty body, oversized body, wrong content type, delete, delete-unsaved, delete-unknown, restart persistence, unknown routes, wrong methods, path traversal |
 
 ## API
 
-All responses are JSON. Errors use `{ "error": "..." }` with a matching status
-code.
+All API responses are JSON. Errors use `{ "error": "..." }` with a matching
+status code.
 
 ### `GET /api/jobs`
 
@@ -170,6 +171,7 @@ make the write asynchronous behind an API response.
 
 ```
 .
+├── package.json
 ├── server.js              # starts the HTTP server
 ├── lib/
 │   ├── app.js             # routes, validation, static files

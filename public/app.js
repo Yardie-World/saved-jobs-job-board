@@ -40,6 +40,10 @@ async function init() {
     showError(elements.jobsError, message);
     showError(elements.savedError, message);
     elements.jobsCount.textContent = "Unavailable";
+    elements.savedCount.textContent = "—";
+    elements.jobsEmpty.hidden = true;
+    elements.savedEmpty.hidden = true;
+    elements.savedList.hidden = true;
     elements.jobsList.setAttribute("aria-busy", "false");
     return;
   }
@@ -54,6 +58,8 @@ function renderJobs() {
 
   if (state.jobs.length === 0) {
     elements.jobsEmpty.hidden = false;
+  } else {
+    elements.jobsEmpty.hidden = true;
   }
 
   for (const job of state.jobs) {
@@ -93,6 +99,8 @@ function renderJobs() {
 }
 
 function renderSaved({ focusIndex = null } = {}) {
+  elements.savedError.hidden = true;
+
   const savedJobs = state.savedIds
     .map((jobId) => jobsById.get(jobId))
     .filter(Boolean);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 
 import { SavedJobsStore } from "../lib/store.js";
@@ -84,7 +84,7 @@ test("leaves no temporary files behind", async () => {
   await store.add("job-6");
   await store.remove("job-6");
 
-  const entries = await readdir(join(file, ".."));
+  const entries = await readdir(dirname(file));
   assert.deepEqual(entries.filter((name) => name.endsWith(".tmp")), []);
 });
 

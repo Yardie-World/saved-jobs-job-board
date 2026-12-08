@@ -25,8 +25,16 @@ async function main() {
     }),
   );
 
+  server.on("error", (error) => {
+    console.error(`Could not start the job board: ${error.message}`);
+    process.exitCode = 1;
+  });
+
   server.listen(port, () => {
-    console.log(`Job board running at http://localhost:${port}`);
+    const address = server.address();
+    const actualPort =
+      typeof address === "object" && address !== null ? address.port : port;
+    console.log(`Job board running at http://localhost:${actualPort}`);
     console.log("Saved jobs are stored in data/saved.json");
   });
 }
