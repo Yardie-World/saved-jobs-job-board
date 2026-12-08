@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../server.js";
@@ -98,6 +98,40 @@ test("POST /api/saved saves a job and returns 201", async () => {
     assert.deepEqual(list.body.map((job) => job.id), ["j2"]);
     assert.equal(list.body[0].company, "Kite Learning");
   });
+});
+
+test("a jobId with surrounding spaces is trimmed", async () => {
+  await withApi(async ({ baseUrl, savedPath }) => {
+    const response = await saveJob(baseUrl, "  j2  ");
+
+    assert.equal(response.status, 201);
+    assert.equal(response.body.jobId, "j2");
+    assert.deepEqual(JSON.parse(await readFile(savedPath, "utf8")), ["j2"]);
+  });
+});
+
+test("a JSON content type with a charset is accepted", async () => {
+  await withApi(async ({ baseUrl }) => {
+    const response = await call(baseUrl, "/api/saved", {
+      method: "POST",
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ jobId: "j3" }),
+    });
+
+    assert.equal(response.status, 201);
+  });
+});
+
+test("saved ids that are no longer in the catalog are ignored", async () => {
+  await withApi(
+    async ({ baseUrl }) => {
+      const response = await call(baseUrl, "/api/saved");
+
+      assert.equal(response.status, 200);
+      assert.deepEqual(response.body.map((job) => job.id), ["j1"]);
+    },
+    { initialSaved: ["j1", "gone"] },
+  );
 });
 
 test("saving the same job twice returns 200 and keeps one copy", async () => {
@@ -341,6 +375,9 @@ test("a corrupt saved-jobs file returns 500 without crashing", async () => {
       const saved = await call(server.baseUrl, "/api/saved");
       assert.equal(saved.status, 500);
       assert.match(saved.body.error, /Could not read saved jobs/);
+
+      const save = await saveJob(server.baseUrl, "j2");
+      assert.equal(save.status, 500);
 
       const jobs = await call(server.baseUrl, "/api/jobs");
       assert.equal(jobs.status, 200);

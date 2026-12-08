@@ -49,7 +49,7 @@ $env:PORT=4000; npm start    # PowerShell
 | `POST` | `/api/saved` | Save `{ "jobId": "j2" }` |
 | `DELETE` | `/api/saved/:jobId` | Remove one saved job |
 
-All responses are JSON. Errors use `{ "error": "..." }`.
+All API responses are JSON. Errors use `{ "error": "..." }`.
 
 `POST /api/saved`:
 
@@ -83,13 +83,13 @@ curl -s -X DELETE http://localhost:3000/api/saved/j2
 
 `npm test` runs the suite on Node's built-in test runner. Each API test starts a
 real server on an ephemeral port with a temporary saved-jobs file, so tests never
-touch `saved.json`. The current run is **37 tests, all passing**.
+touch `saved.json`. The current run is **40 tests, all passing**.
 
 | Area | What it covers |
 | --- | --- |
 | Jobs (3) | Loading the catalog, search by title/company/place, unknown ids |
 | Saved jobs store (10) | Empty start, duplicate saves, reload persistence, order, removal, concurrent saves, atomic writes, corrupt file, wrong file shape, bad entries |
-| API (24) | Catalog, search, empty list, save, duplicate, concurrent save, save order, unknown ids, invalid bodies, empty body, oversized body, wrong content type, delete, delete-unsaved, delete-unknown, restart persistence, unknown routes, wrong methods, static page, corrupt file |
+| API (27) | Catalog, search, empty list, save, trimmed id, duplicate, concurrent save, save order, unknown ids, invalid bodies, empty body, oversized body, charset content type, wrong content type, stale ids, delete, delete-unsaved, delete-unknown, restart persistence, unknown routes, wrong methods, static page, corrupt file |
 
 ## One decision and why
 
@@ -150,6 +150,12 @@ make the write asynchronous behind the API response.
 ├── package.json
 └── README.md
 ```
+
+## Notes
+
+- All companies, roles and descriptions are fictional, as in the starter. There
+  is no personal data, photo or contact detail in the project.
+- `saved.json` is included as an empty array and is rewritten on the first save.
 
 ### AI use
 

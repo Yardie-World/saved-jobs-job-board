@@ -3,7 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="A small job board with saved jobs, built on Node's built-in HTTP server."
+    />
     <title>Job board — save the roles you like</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f5fbf'/%3E%3Cpath d='M9 16l5 5 9-10' stroke='white' stroke-width='3' fill='none'/%3E%3C/svg%3E"
+    />
     <style>
       :root {
         color-scheme: light;
@@ -32,7 +40,7 @@
       .search input {
         font: inherit;
         padding: 10px 12px;
-        border: 1px solid var(--line);
+        border: 1px solid #9aa4b2;
         border-radius: 10px;
         background: var(--card);
       }
@@ -42,7 +50,7 @@
         gap: 24px;
         align-items: start;
       }
-      @media (max-width: 780px) {
+      @media (max-width: 860px) {
         .layout { grid-template-columns: 1fr; }
       }
       .section-head {
@@ -85,14 +93,18 @@
         color: var(--ok);
         cursor: default;
       }
-      .save-button:disabled, .remove-button:disabled { opacity: 0.75; }
+      .save-button:disabled, .remove-button:disabled,
+      .save-button[aria-disabled="true"], .remove-button[aria-disabled="true"] {
+        opacity: 0.85;
+        cursor: default;
+      }
       .remove-button {
         background: var(--card);
         color: var(--danger);
         border-color: #e3c9c6;
       }
       button:focus-visible, input:focus-visible, h2:focus-visible {
-        outline: 3px solid #8fb4ef;
+        outline: 3px solid #0b3d91;
         outline-offset: 2px;
       }
       .empty, .error {

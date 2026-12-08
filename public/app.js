@@ -22,6 +22,7 @@ const elements = {
   search: document.querySelector("#search"),
 };
 
+let jobsLoaded = false;
 let jobsRequest = 0;
 let statusTimer;
 
@@ -35,14 +36,14 @@ function start() {
 
   elements.jobs.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-action='save']");
-    if (!button) return;
+    if (!button || button.getAttribute("aria-disabled") === "true") return;
     const job = state.jobs.find((item) => item.id === button.dataset.jobId);
     if (job) saveJob(job, button);
   });
 
   elements.saved.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-action='remove']");
-    if (!button) return;
+    if (!button || button.getAttribute("aria-disabled") === "true") return;
     const buttons = [...elements.saved.querySelectorAll("button[data-action='remove']")];
     const job = state.saved.find((item) => item.id === button.dataset.jobId);
     if (job) removeJob(job, button, buttons.indexOf(button));
@@ -61,9 +62,13 @@ async function loadJobs() {
     const jobs = await request(`/api/jobs?q=${encodeURIComponent(state.query)}`);
     if (sequence !== jobsRequest) return;
     state.jobs = jobs;
+    jobsLoaded = true;
     renderJobs();
   } catch (error) {
     if (sequence !== jobsRequest) return;
+    state.jobs = [];
+    jobsLoaded = false;
+    elements.jobs.replaceChildren();
     elements.jobsCount.textContent = "Unavailable";
     elements.jobsEmpty.hidden = true;
     showError(elements.jobsError, `Could not load jobs. ${error.message}`);
@@ -80,7 +85,7 @@ async function loadSaved() {
     state.saved = saved;
     state.savedIds = new Set(saved.map((job) => job.id));
     renderSaved();
-    renderJobs();
+    if (jobsLoaded) paintJobButtons();
   } catch (error) {
     elements.savedCount.textContent = "Unavailable";
     elements.savedEmpty.hidden = true;
@@ -128,21 +133,40 @@ function buildSaveButton(job) {
   button.dataset.action = "save";
   button.dataset.jobId = job.id;
   button.className = "save-button";
-
-  if (state.savedIds.has(job.id)) {
-    button.disabled = true;
-    button.textContent = "Saved";
-    button.classList.add("is-saved");
-    button.setAttribute("aria-label", `${job.title} is saved`);
-  } else {
-    button.textContent = "Save";
-    button.setAttribute("aria-label", `Save ${job.title} at ${job.company}`);
-  }
-
+  paintJobButton(button, job);
   return button;
 }
 
+/** Paint one Save button from the current state, without replacing it. */
+function paintJobButton(button, job) {
+  const saved = state.savedIds.has(job.id);
+  button.textContent = saved ? "Saved" : "Save";
+  button.classList.toggle("is-saved", saved);
+
+  if (saved) {
+    button.setAttribute("aria-disabled", "true");
+    button.setAttribute("aria-label", `${job.title} is saved`);
+  } else {
+    button.removeAttribute("aria-disabled");
+    button.setAttribute("aria-label", `Save ${job.title} at ${job.company}`);
+  }
+}
+
+function paintJobButtons() {
+  for (const button of elements.jobs.querySelectorAll("button[data-action='save']")) {
+    const job = state.jobs.find((item) => item.id === button.dataset.jobId);
+    if (job) paintJobButton(button, job);
+  }
+}
+
+function findJobButton(jobId) {
+  return [...elements.jobs.querySelectorAll("button[data-action='save']")].find(
+    (button) => button.dataset.jobId === jobId,
+  );
+}
+
 function renderSaved({ focusIndex = null } = {}) {
+  elements.savedError.hidden = true;
   elements.saved.replaceChildren();
   elements.savedCount.textContent = countLabel(state.saved.length, "saved job");
   elements.savedEmpty.hidden = state.saved.length > 0;
@@ -188,9 +212,10 @@ function renderSaved({ focusIndex = null } = {}) {
 }
 
 async function saveJob(job, button) {
-  if (state.pending.has(job.id)) return;
+  if (state.pending.has(job.id) || state.savedIds.has(job.id)) return;
+
   state.pending.add(job.id);
-  button.disabled = true;
+  button.setAttribute("aria-disabled", "true");
   button.textContent = "Saving…";
 
   try {
@@ -205,7 +230,7 @@ async function saveJob(job, button) {
       state.saved.push(job);
     }
     renderSaved();
-    renderJobs();
+    paintJobButton(button, job);
     setStatus(
       result.alreadySaved
         ? `${job.title} was already saved.`
@@ -213,8 +238,7 @@ async function saveJob(job, button) {
     );
   } catch (error) {
     setStatus(`Could not save ${job.title}. ${error.message}`, true);
-    button.disabled = false;
-    button.textContent = "Save";
+    paintJobButton(button, job);
   } finally {
     state.pending.delete(job.id);
   }
@@ -222,21 +246,34 @@ async function saveJob(job, button) {
 
 async function removeJob(job, button, index) {
   if (state.pending.has(job.id)) return;
+
   state.pending.add(job.id);
-  button.disabled = true;
+  button.setAttribute("aria-disabled", "true");
   button.textContent = "Removing…";
 
   try {
-    await request(`/api/saved/${encodeURIComponent(job.id)}`, { method: "DELETE" });
+    const result = await request(`/api/saved/${encodeURIComponent(job.id)}`, {
+      method: "DELETE",
+    });
+
     state.savedIds.delete(job.id);
     state.saved = state.saved.filter((item) => item.id !== job.id);
     renderSaved({ focusIndex: index });
-    renderJobs();
-    setStatus(`Removed ${job.title} from saved jobs.`);
+
+    const jobButton = findJobButton(job.id);
+    if (jobButton) paintJobButton(jobButton, job);
+
+    setStatus(
+      result.removed
+        ? `Removed ${job.title} from saved jobs.`
+        : `${job.title} was no longer saved.`,
+    );
   } catch (error) {
     setStatus(`Could not remove ${job.title}. ${error.message}`, true);
-    button.disabled = false;
-    button.textContent = "Remove";
+    if (button.isConnected) {
+      button.removeAttribute("aria-disabled");
+      button.textContent = "Remove";
+    }
   } finally {
     state.pending.delete(job.id);
   }
